@@ -32,7 +32,12 @@ async function fetchTmdb(caminho, parametros = {}) {
       throw erroTimeout;
     }
 
-    throw erro;
+    if (erro.codigo) throw erro;
+
+    const erroExterno = new Error('Não foi possível comunicar com a API externa.');
+    erroExterno.status = 502;
+    erroExterno.codigo = 'ERRO_EXTERNO';
+    throw erroExterno;
   } finally {
     clearTimeout(temporizador);
   }
