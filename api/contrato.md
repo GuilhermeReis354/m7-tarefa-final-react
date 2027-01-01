@@ -60,3 +60,22 @@ Campos da TMDB que usamos:
 - poster_path = posterUrl
 
 No enunciado aparece q, page e limit. Nós usamos query e limite. Não há page porque a paginação é feita no cliente.
+
+## 4. Erros
+
+Quando algo corre mal, o servidor responde sempre assim:
+
+    { "erro": { "codigo": "TIMEOUT", "mensagem": "A API demorou demasiado a responder." } }
+
+- 400 VALIDACAO: parâmetros errados (query vazia, sort inválido, etc.)
+- 404 FILME_NAO_ENCONTRADO: o filme não existe (a app mostra que não há resultados)
+- 404 ROTA_NAO_ENCONTRADA: rota que não existe
+- 429 LIMITE_PEDIDOS: demasiados pedidos à TMDB
+- 500 CONFIGURACAO_API: chave da TMDB errada ou em falta
+- 502 ERRO_EXTERNO: falha a falar com a TMDB
+- 504 TIMEOUT: a TMDB não respondeu a tempo (8 s)
+- 500 ERRO_INTERNO: outro erro no servidor
+
+Uma pesquisa sem filmes não é erro: vem 200 com resultados [] e a app mostra que não há resultados.
+
+Na app, o 400 mostra a mensagem. Os outros mostram o erro com o botão "Tentar de novo".
