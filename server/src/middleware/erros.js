@@ -19,6 +19,9 @@ export function middlewareErros(erro, req, res, next) {
   } else if (status === 429) {
     codigo = 'LIMITE_PEDIDOS';
     mensagem = 'Demasiados pedidos. Tenta novamente dentro de instantes.';
+  } else if (status === 404 && codigo === 'TMDB_ERRO') {
+    codigo = 'FILME_NAO_ENCONTRADO';
+    mensagem = 'Não encontrámos nenhum filme com este identificador.';
   } else if (codigo === 'TMDB_ERRO' || codigo === 'ERRO_EXTERNO') {
     status = 502;
     codigo = 'ERRO_EXTERNO';
