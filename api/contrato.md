@@ -3,6 +3,7 @@
 O cliente (React) só fala com o nosso servidor. É o servidor que fala com a TMDB e guarda a chave.
 
 Endereço: /api (em desenvolvimento, o Vite envia para http://localhost:3001)
+
 Todos os pedidos são GET, com o header Accept: application/json
 
 ## 1. Pesquisar filmes
