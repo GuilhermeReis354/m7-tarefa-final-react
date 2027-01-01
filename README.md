@@ -41,3 +41,23 @@ Rotas:
 
 - GET /api/filmes/pesquisa?query=...&limite=...&sort=...&order=...
 - GET /api/filmes/:id
+
+## Cliente
+
+Com o servidor a correr, noutro terminal na raiz do projeto:
+
+    npm install
+    npm run dev
+
+A app abre em http://localhost:5173.
+
+O Vite tem um proxy (vite.config.js) que envia os pedidos /api para o servidor em http://localhost:3001. Assim o browser não tem problemas de CORS e a chave da TMDB nunca sai do servidor.
+
+## Persistência
+
+Usamos localStorage:
+
+- m7_filmes_favoritos_v1 guarda os filmes favoritos
+- m7_filmes_filtros_v1 guarda a última pesquisa, os filtros, a ordenação e o número de filmes por página
+
+Para testar: pesquisar um filme, marcar como favorito e mudar os filtros. Depois recarregar a página (F5). A pesquisa e os filtros voltam como estavam e o filme continua marcado. Os dados podem ser vistos no browser em F12 > Application > Local Storage.
