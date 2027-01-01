@@ -1,7 +1,9 @@
 import { Router } from 'express';
-import { obterFilme, pesquisarFilmes } from '../services/tmdb.js';
+import { pesquisarFilmesAgregados } from '../services/agregacao.js';
+import { obterFilme } from '../services/tmdb.js';
 import {
   validarId,
+  validarLimite,
   validarOrdem,
   validarOrdenacao,
   validarPagina,
@@ -20,15 +22,28 @@ function criarErroValidacao(mensagem) {
 function ordenarResultados(resultados, campo, ordem) {
   const fator = ordem === 'asc' ? 1 : -1;
 
-  return [...resultados].sort((filmeA, filmeB) => {
-    const valorA = filmeA[campo];
-    const valorB = filmeB[campo];
-    const comparacao = typeof valorA === 'string'
-      ? valorA.localeCompare(valorB ?? '', 'pt-PT')
-      : Number(valorA ?? 0) - Number(valorB ?? 0);
+  return resultados
+    .map((filme, indice) => ({ filme, indice }))
+    .sort((entradaA, entradaB) => {
+      const valorA = entradaA.filme[campo];
+      const valorB = entradaB.filme[campo];
+      const nuloA = valorA === null || valorA === undefined;
+      const nuloB = valorB === null || valorB === undefined;
 
-    return comparacao * fator;
-  });
+      if (nuloA || nuloB) {
+        if (nuloA && nuloB) return entradaA.indice - entradaB.indice;
+        return nuloA ? 1 : -1;
+      }
+
+      const comparacao = typeof valorA === 'string'
+        ? valorA.localeCompare(valorB, 'pt-PT')
+        : Number(valorA) - Number(valorB);
+
+      return comparacao === 0
+        ? entradaA.indice - entradaB.indice
+        : comparacao * fator;
+    })
+    .map(({ filme }) => filme);
 }
 
 routerFilmes.get('/pesquisa', async (req, res, next) => {
@@ -36,6 +51,7 @@ routerFilmes.get('/pesquisa', async (req, res, next) => {
   const pagina = req.query.page ?? '1';
   const ordenacao = req.query.sort ?? 'popularidade';
   const ordem = req.query.order ?? 'desc';
+  const limite = req.query.limite ?? '40';
 
   if (!validarQuery(query)) {
     return next(criarErroValidacao('A pesquisa é obrigatória e deve ter até 100 caracteres.'));
@@ -49,9 +65,12 @@ routerFilmes.get('/pesquisa', async (req, res, next) => {
   if (!validarOrdem(ordem)) {
     return next(criarErroValidacao('A ordem deve ser asc ou desc.'));
   }
+  if (!validarLimite(limite)) {
+    return next(criarErroValidacao('O limite deve ser um inteiro entre 20 e 100.'));
+  }
 
   try {
-    const resultado = await pesquisarFilmes(query.trim(), Number(pagina));
+    const resultado = await pesquisarFilmesAgregados(query.trim(), Number(limite));
     resultado.resultados = ordenarResultados(resultado.resultados, ordenacao, ordem);
     res.json(resultado);
   } catch (erro) {
