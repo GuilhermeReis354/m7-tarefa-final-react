@@ -12,6 +12,14 @@ export function validarPagina(pagina) {
   return Number.isSafeInteger(numero) && numero > 0;
 }
 
+export function validarLimite(limite) {
+  if (limite === undefined) return true;
+  if (typeof limite !== 'string' || !/^\d+$/.test(limite)) return false;
+
+  const numero = Number(limite);
+  return Number.isSafeInteger(numero) && numero >= 20 && numero <= 100;
+}
+
 export function validarOrdenacao(ordenacao) {
   return ORDENACOES_VALIDAS.includes(ordenacao);
 }
