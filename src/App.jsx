@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
-import { useDebounce } from './debounce';
 
 const POSTER_FALLBACK =
   'data:image/svg+xml;utf8,' +
@@ -42,18 +41,21 @@ function formatarBooleano(valor) {
   return valor ? '✔ Sim' : '✖ Não';
 }
 
-function obterUrlPoster(posterPath) {
-  if (!posterPath || typeof posterPath !== 'string') return POSTER_FALLBACK;
-  if (posterPath.startsWith('http')) return posterPath;
-  return `https://image.tmdb.org/t/p/w500${posterPath}`;
+function obterUrlPoster(posterUrl) {
+  if (!posterUrl || typeof posterUrl !== 'string') return POSTER_FALLBACK;
+  if (posterUrl.startsWith('http')) return posterUrl;
+  return `https://image.tmdb.org/t/p/w500${posterUrl}`;
 }
 
-function normalizarPayload(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (payload && Array.isArray(payload.data)) return payload.data;
-  if (payload && Array.isArray(payload.results)) return payload.results;
-  if (payload && Array.isArray(payload.filmes)) return payload.filmes;
-  return [];
+function useDebounce(valor, delay = 400) {
+  const [debounced, setDebounced] = useState(valor);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(valor), delay);
+    return () => clearTimeout(timer);
+  }, [valor, delay]);
+
+  return debounced;
 }
 
 const TIMEOUT_MS = 8000;
@@ -96,28 +98,48 @@ async function fetchComTimeout(
     });
 
     if (!response.ok) {
-      if (response.status === 404) {
-        throw new ErroApi('Nenhum filme encontrado para os critérios indicados.', {
+      let erroPayload = null;
+      try {
+        erroPayload = await response.json();
+      } catch {
+        erroPayload = null;
+      }
+
+      const codigo = erroPayload?.erro?.codigo || '';
+      const mensagemServidor = erroPayload?.erro?.mensagem || '';
+
+      if (response.status === 404 && codigo === 'FILME_NAO_ENCONTRADO') {
+        throw new ErroApi(mensagemServidor || 'Filme não encontrado.', {
           status: 404,
           tipo: 'NOT_FOUND',
         });
       }
-      if (response.status === 401) {
-        throw new ErroApi('Chave da API inválida ou em falta (401).', {
-          status: 401,
-          tipo: 'AUTH',
+
+      if (response.status === 400) {
+        throw new ErroApi(mensagemServidor || 'Parâmetros inválidos.', {
+          status: 400,
+          tipo: 'VALIDACAO',
         });
       }
+
       if (response.status === 429) {
-        throw new ErroApi('Demasiados pedidos à API (429). Aguarda e tenta novamente.', {
-          status: 429,
-          tipo: 'RATE_LIMIT',
-        });
+        throw new ErroApi(
+          mensagemServidor || 'Demasiados pedidos à API (429). Aguarda e tenta novamente.',
+          { status: 429, tipo: 'RATE_LIMIT' }
+        );
       }
-      throw new ErroApi(`O servidor respondeu com erro (${response.status}).`, {
-        status: response.status,
-        tipo: 'HTTP',
-      });
+
+      if (response.status === 504) {
+        throw new ErroApi(
+          mensagemServidor || 'A API demorou demasiado a responder (timeout).',
+          { status: 504, tipo: 'TIMEOUT' }
+        );
+      }
+
+      throw new ErroApi(
+        mensagemServidor || `O servidor respondeu com erro (${response.status}).`,
+        { status: response.status, tipo: 'HTTP' }
+      );
     }
 
     return await response.json();
@@ -146,15 +168,24 @@ async function fetchComTimeout(
   }
 }
 
-async function pesquisarFilmes({ q = '', genre = '', signal } = {}) {
+async function pesquisarFilmes({
+  query = '',
+  sort = 'popularidade',
+  order = 'desc',
+  signal,
+} = {}) {
   const params = new URLSearchParams();
-  if (q.trim()) params.set('q', q.trim());
-  if (genre) params.set('genre', genre);
+  params.set('query', query.trim());
+  params.set('limite', '40');
+  params.set('sort', sort);
+  params.set('order', order);
 
-  const qs = params.toString();
-  const url = `/api/filmes/pesquisa${qs ? `?${qs}` : ''}`;
+  const url = `/api/filmes/pesquisa?${params.toString()}`;
   const payload = await fetchComTimeout(url, { signal });
-  return normalizarPayload(payload);
+
+  if (Array.isArray(payload?.resultados)) return payload.resultados;
+  if (Array.isArray(payload)) return payload;
+  return [];
 }
 
 const CHAVE_FAVORITOS = 'm7_filmes_favoritos_v1';
@@ -176,8 +207,8 @@ function gravarStorage(chave, valor) {
   }
 }
 
-function usePesquisaFilmes({ q, genre }) {
-  const [estado, setEstado] = useState('loading');
+function usePesquisaFilmes({ query, sort, order }) {
+  const [estado, setEstado] = useState('empty');
   const [filmes, setFilmes] = useState([]);
   const [erroMensagem, setErroMensagem] = useState('');
   const [tentativa, setTentativa] = useState(0);
@@ -185,6 +216,15 @@ function usePesquisaFilmes({ q, genre }) {
   const tentarDeNovo = useCallback(() => setTentativa((n) => n + 1), []);
 
   useEffect(() => {
+    const termo = (query || '').trim();
+
+    if (termo.length < 2) {
+      setFilmes([]);
+      setErroMensagem('');
+      setEstado('empty');
+      return undefined;
+    }
+
     const controller = new AbortController();
 
     async function carregar() {
@@ -193,8 +233,9 @@ function usePesquisaFilmes({ q, genre }) {
 
       try {
         const lista = await pesquisarFilmes({
-          q,
-          genre,
+          query: termo,
+          sort,
+          order,
           signal: controller.signal,
         });
 
@@ -212,6 +253,12 @@ function usePesquisaFilmes({ q, genre }) {
           setEstado('empty');
           return;
         }
+        if (err.tipo === 'VALIDACAO') {
+          setFilmes([]);
+          setErroMensagem(err.message || 'Parâmetros inválidos.');
+          setEstado('error');
+          return;
+        }
         setErroMensagem(err.message || 'Ocorreu um erro inesperado.');
         setEstado('error');
       }
@@ -219,7 +266,7 @@ function usePesquisaFilmes({ q, genre }) {
 
     carregar();
     return () => controller.abort();
-  }, [q, genre, tentativa]);
+  }, [query, sort, order, tentativa]);
 
   return { estado, filmes, erroMensagem, tentarDeNovo };
 }
@@ -233,7 +280,7 @@ function BarraPesquisa({ valor, onChange, onPesquisaImediata }) {
     const input = inputRef.current;
     const termo = valor.trim();
 
-    if (termo.length > 0 && termo.length < 2) {
+    if (termo.length < 2) {
       input.setCustomValidity('Introduz pelo menos 2 caracteres para pesquisar.');
       input.reportValidity();
       setErroValidacao('Introduz pelo menos 2 caracteres.');
@@ -258,13 +305,13 @@ function BarraPesquisa({ valor, onChange, onPesquisaImediata }) {
         <input
           ref={inputRef}
           id="pesquisa-input"
-          name="q"
+          name="query"
           type="search"
           placeholder="Ex.: Matrix, Inception, Dune…"
           value={valor}
           onChange={handleChange}
           minLength={2}
-          maxLength={80}
+          maxLength={100}
           aria-describedby={erroValidacao ? 'pesquisa-erro' : undefined}
         />
         <button type="submit">Pesquisar</button>
@@ -278,42 +325,18 @@ function BarraPesquisa({ valor, onChange, onPesquisaImediata }) {
   );
 }
 
-const GENEROS = [
-  { id: '', nome: 'Todos os géneros' },
-  { id: '28', nome: 'Ação' },
-  { id: '35', nome: 'Comédia' },
-  { id: '18', nome: 'Drama' },
-  { id: '878', nome: 'Ficção Científica' },
-  { id: '27', nome: 'Terror' },
-  { id: '10749', nome: 'Romance' },
-  { id: '16', nome: 'Animação' },
-];
-
 function FiltrosOrdenacao({
-  genero,
-  onGeneroChange,
   ordenarPor,
   onOrdenarPorChange,
   ordem,
   onOrdemChange,
+  filtroAdulto,
+  onFiltroAdultoChange,
+  notaMinima,
+  onNotaMinimaChange,
 }) {
   return (
     <section className="filtros-ordenacao" aria-label="Filtros e ordenação">
-      <div className="campo">
-        <label htmlFor="filtro-genero">Género</label>
-        <select
-          id="filtro-genero"
-          value={genero}
-          onChange={(e) => onGeneroChange(e.target.value)}
-        >
-          {GENEROS.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.nome}
-            </option>
-          ))}
-        </select>
-      </div>
-
       <div className="campo">
         <label htmlFor="ordenar-por">Ordenar por</label>
         <select
@@ -321,9 +344,10 @@ function FiltrosOrdenacao({
           value={ordenarPor}
           onChange={(e) => onOrdenarPorChange(e.target.value)}
         >
+          <option value="popularidade">Popularidade</option>
           <option value="titulo">Título</option>
-          <option value="data">Data de lançamento</option>
-          <option value="avaliacao">Avaliação</option>
+          <option value="dataLancamento">Data de lançamento</option>
+          <option value="nota">Avaliação</option>
         </select>
       </div>
 
@@ -334,11 +358,38 @@ function FiltrosOrdenacao({
           <option value="desc">Descendente</option>
         </select>
       </div>
+
+      <div className="campo">
+        <label htmlFor="filtro-adulto">Conteúdo adulto</label>
+        <select
+          id="filtro-adulto"
+          value={filtroAdulto}
+          onChange={(e) => onFiltroAdultoChange(e.target.value)}
+        >
+          <option value="todos">Todos</option>
+          <option value="naoAdulto">Apenas não adultos</option>
+          <option value="apenasAdulto">Apenas adultos</option>
+        </select>
+      </div>
+
+      <div className="campo">
+        <label htmlFor="filtro-nota">Nota mínima</label>
+        <select
+          id="filtro-nota"
+          value={notaMinima}
+          onChange={(e) => onNotaMinimaChange(Number(e.target.value))}
+        >
+          <option value={0}>Todas</option>
+          <option value={5}>5 ou mais</option>
+          <option value={7}>7 ou mais</option>
+          <option value={8}>8 ou mais</option>
+        </select>
+      </div>
     </section>
   );
 }
 
-function EstadoMensagem({ estado, mensagemErro, onRetry }) {
+function EstadoMensagem({ estado, mensagemErro, onRetry, temQuery }) {
   if (estado === 'success') return null;
 
   if (estado === 'loading') {
@@ -352,7 +403,11 @@ function EstadoMensagem({ estado, mensagemErro, onRetry }) {
   if (estado === 'empty') {
     return (
       <div className="estado estado-empty" role="status" aria-live="polite">
-        <p>Nenhum filme encontrado. Experimenta outro termo ou filtro.</p>
+        <p>
+          {temQuery
+            ? 'Nenhum filme encontrado. Experimenta outro termo ou filtro.'
+            : 'Escreve pelo menos 2 caracteres para pesquisar filmes.'}
+        </p>
       </div>
     );
   }
@@ -374,11 +429,13 @@ function EstadoMensagem({ estado, mensagemErro, onRetry }) {
 function CartaoFilme({ filme, favorito, onToggleFavorito }) {
   const [imgErro, setImgErro] = useState(false);
 
-  const titulo = formatarTexto(filme.title ?? filme.name);
-  const data = formatarData(filme.release_date ?? filme.first_air_date);
-  const avaliacao = formatarNumero(filme.vote_average);
-  const adulto = formatarBooleano(Boolean(filme.adult));
-  const poster = imgErro ? POSTER_FALLBACK : obterUrlPoster(filme.poster_path);
+  const titulo = formatarTexto(filme.titulo);
+  const sinopse = formatarTexto(filme.sinopse, 'Sem sinopse disponível.');
+  const data = formatarData(filme.dataLancamento);
+  const nota = formatarNumero(filme.nota);
+  const popularidade = formatarNumero(filme.popularidade);
+  const adulto = formatarBooleano(Boolean(filme.adulto));
+  const poster = imgErro ? POSTER_FALLBACK : obterUrlPoster(filme.posterUrl);
 
   return (
     <article className="cartao-filme">
@@ -390,19 +447,24 @@ function CartaoFilme({ filme, favorito, onToggleFavorito }) {
       />
       <div className="cartao-conteudo">
         <h3>{titulo}</h3>
+        <p className="sinopse">{sinopse}</p>
         <dl className="meta">
           <div>
             <dt>Lançamento:</dt>
             <dd>{data}</dd>
           </div>
           <div>
-            <dt>Avaliação:</dt>
-            <dd>{avaliacao} / 10</dd>
+            <dt>Nota:</dt>
+            <dd>{nota} / 10</dd>
+          </div>
+          <div>
+            <dt>Popularidade:</dt>
+            <dd>{popularidade}</dd>
           </div>
           <div>
             <dt>Adulto:</dt>
             <dd>
-              <span className={`badge ${filme.adult ? 'badge-sim' : 'badge-nao'}`}>
+              <span className={`badge ${filme.adulto ? 'badge-sim' : 'badge-nao'}`}>
                 {adulto}
               </span>
             </dd>
@@ -427,7 +489,7 @@ function ListaFilmes({ filmes, ehFavorito, onToggleFavorito }) {
     <section className="grelha-filmes" aria-label="Lista de filmes">
       {filmes.map((filme) => (
         <CartaoFilme
-          key={filme.id ?? `${filme.title}-${filme.release_date}`}
+          key={filme.id ?? `${filme.titulo}-${filme.dataLancamento}`}
           filme={filme}
           favorito={ehFavorito(filme)}
           onToggleFavorito={onToggleFavorito}
@@ -466,6 +528,7 @@ function Paginacao({
           <option value={5}>5</option>
           <option value={10}>10</option>
           <option value={20}>20</option>
+          <option value={40}>40</option>
         </select>
 
         <button
@@ -493,10 +556,11 @@ function Paginacao({
 }
 
 const FILTROS_PADRAO = {
-  termoGuardado: '',
-  genero: '',
-  ordenarPor: 'titulo',
-  ordem: 'asc',
+  queryGuardada: '',
+  ordenarPor: 'popularidade',
+  ordem: 'desc',
+  filtroAdulto: 'todos',
+  notaMinima: 0,
   itensPorPagina: 10,
 };
 
@@ -505,92 +569,94 @@ export default function App() {
     lerStorage(CHAVE_FILTROS, FILTROS_PADRAO)
   );
 
-  const [termoInput, setTermoInput] = useState(filtros.termoGuardado || '');
-  const [termoImediato, setTermoImediato] = useState(filtros.termoGuardado || '');
+  const [queryInput, setQueryInput] = useState(filtros.queryGuardada || '');
+  const [queryImediata, setQueryImediata] = useState(filtros.queryGuardada || '');
   const [paginaAtual, setPaginaAtual] = useState(1);
 
   const [favoritos, setFavoritos] = useState(() =>
     lerStorage(CHAVE_FAVORITOS, [])
   );
 
-  const termoDebounced = useDebounce(termoInput, 400);
-  const termoEfetivo =
-    termoImediato !== termoDebounced ? termoDebounced : termoImediato;
+  const queryDebounced = useDebounce(queryInput, 400);
+  const queryEfetiva =
+    queryImediata !== queryDebounced ? queryDebounced : queryImediata;
 
   useEffect(() => {
-    const atualizados = { ...filtros, termoGuardado: termoEfetivo };
-    setFiltros(atualizados);
+    const atualizados = { ...filtros, queryGuardada: queryEfetiva };
     gravarStorage(CHAVE_FILTROS, atualizados);
-  }, [termoEfetivo]);
+  }, [filtros, queryEfetiva]);
 
   useEffect(() => {
     gravarStorage(CHAVE_FAVORITOS, favoritos);
   }, [favoritos]);
 
   const { estado, filmes, erroMensagem, tentarDeNovo } = usePesquisaFilmes({
-    q: termoEfetivo,
-    genre: filtros.genero,
+    query: queryEfetiva,
+    sort: filtros.ordenarPor,
+    order: filtros.ordem,
   });
 
   useEffect(() => {
     setPaginaAtual(1);
   }, [
-    termoEfetivo,
-    filtros.genero,
+    queryEfetiva,
     filtros.ordenarPor,
     filtros.ordem,
+    filtros.filtroAdulto,
+    filtros.notaMinima,
     filtros.itensPorPagina,
   ]);
 
   function atualizarFiltro(campo, valor) {
-    setFiltros((f) => ({ ...f, [campo]: valor }));
+    setFiltros((f) => ({ ...f, [campo]: valor, queryGuardada: queryEfetiva }));
   }
 
   function handlePesquisaImediata(termo) {
-    setTermoImediato(termo);
-    setTermoInput(termo);
+    setQueryImediata(termo);
+    setQueryInput(termo);
   }
 
   const filmesFiltradosOrdenados = useMemo(() => {
     let lista = [...filmes];
 
-    if (filtros.genero) {
-      const gid = Number(filtros.genero);
-      const temInfoGenero = lista.some(
-        (f) => Array.isArray(f.genre_ids) || Array.isArray(f.genres)
-      );
-      if (temInfoGenero) {
-        lista = lista.filter((f) => {
-          if (Array.isArray(f.genre_ids)) return f.genre_ids.includes(gid);
-          if (Array.isArray(f.genres))
-            return f.genres.some((g) => Number(g.id) === gid);
-          return true;
-        });
-      }
+    if (filtros.filtroAdulto === 'naoAdulto') {
+      lista = lista.filter((f) => !f.adulto);
+    } else if (filtros.filtroAdulto === 'apenasAdulto') {
+      lista = lista.filter((f) => Boolean(f.adulto));
+    }
+
+    if (filtros.notaMinima > 0) {
+      lista = lista.filter((f) => (Number(f.nota) || 0) >= filtros.notaMinima);
     }
 
     const dir = filtros.ordem === 'asc' ? 1 : -1;
     lista.sort((a, b) => {
       if (filtros.ordenarPor === 'titulo') {
         return (
-          (a.title || '').localeCompare(b.title || '', 'pt', {
+          (a.titulo || '').localeCompare(b.titulo || '', 'pt', {
             sensitivity: 'base',
           }) * dir
         );
       }
-      if (filtros.ordenarPor === 'data') {
-        const da = a.release_date ? new Date(a.release_date).getTime() : 0;
-        const db = b.release_date ? new Date(b.release_date).getTime() : 0;
+      if (filtros.ordenarPor === 'dataLancamento') {
+        const da = a.dataLancamento ? new Date(a.dataLancamento).getTime() : 0;
+        const db = b.dataLancamento ? new Date(b.dataLancamento).getTime() : 0;
         return (da - db) * dir;
       }
-      if (filtros.ordenarPor === 'avaliacao') {
-        return ((Number(a.vote_average) || 0) - (Number(b.vote_average) || 0)) * dir;
+      if (filtros.ordenarPor === 'nota') {
+        return ((Number(a.nota) || 0) - (Number(b.nota) || 0)) * dir;
       }
-      return 0;
+      return ((Number(a.popularidade) || 0) - (Number(b.popularidade) || 0)) * dir;
     });
 
     return lista;
-  }, [filmes, filtros.genero, filtros.ordenarPor, filtros.ordem]);
+  }, [
+    filmes,
+    filtros.filtroAdulto,
+    filtros.notaMinima,
+    filtros.ordenarPor,
+    filtros.ordem,
+  ]);
 
   const totalItens = filmesFiltradosOrdenados.length;
   const totalPaginas = Math.max(1, Math.ceil(totalItens / filtros.itensPorPagina));
@@ -601,15 +667,15 @@ export default function App() {
   }, [filmesFiltradosOrdenados, paginaAtual, filtros.itensPorPagina]);
 
   function ehFavorito(filme) {
-    const id = filme.id ?? filme.title;
-    return favoritos.some((f) => (f.id ?? f.title) === id);
+    const id = filme.id ?? filme.titulo;
+    return favoritos.some((f) => (f.id ?? f.titulo) === id);
   }
 
   function alternarFavorito(filme) {
-    const id = filme.id ?? filme.title;
+    const id = filme.id ?? filme.titulo;
     setFavoritos((atual) =>
-      atual.some((f) => (f.id ?? f.title) === id)
-        ? atual.filter((f) => (f.id ?? f.title) !== id)
+      atual.some((f) => (f.id ?? f.titulo) === id)
+        ? atual.filter((f) => (f.id ?? f.titulo) !== id)
         : [...atual, filme]
     );
   }
@@ -625,21 +691,23 @@ export default function App() {
       </header>
 
       <BarraPesquisa
-        valor={termoInput}
+        valor={queryInput}
         onChange={(novo) => {
-          setTermoInput(novo);
-          setTermoImediato(novo);
+          setQueryInput(novo);
+          setQueryImediata(novo);
         }}
         onPesquisaImediata={handlePesquisaImediata}
       />
 
       <FiltrosOrdenacao
-        genero={filtros.genero}
-        onGeneroChange={(v) => atualizarFiltro('genero', v)}
         ordenarPor={filtros.ordenarPor}
         onOrdenarPorChange={(v) => atualizarFiltro('ordenarPor', v)}
         ordem={filtros.ordem}
         onOrdemChange={(v) => atualizarFiltro('ordem', v)}
+        filtroAdulto={filtros.filtroAdulto}
+        onFiltroAdultoChange={(v) => atualizarFiltro('filtroAdulto', v)}
+        notaMinima={filtros.notaMinima}
+        onNotaMinimaChange={(v) => atualizarFiltro('notaMinima', v)}
       />
 
       <main>
@@ -647,10 +715,11 @@ export default function App() {
           estado={estado}
           mensagemErro={erroMensagem}
           onRetry={tentarDeNovo}
+          temQuery={(queryEfetiva || '').trim().length >= 2}
         />
 
         {estado === 'success' && totalItens === 0 && (
-          <EstadoMensagem estado="empty" />
+          <EstadoMensagem estado="empty" temQuery />
         )}
 
         {estado === 'success' && totalItens > 0 && (
@@ -671,6 +740,16 @@ export default function App() {
           </>
         )}
       </main>
+
+      <footer className="rodape-tmdb">
+        <img
+          src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9a58d60e3fa6f5d.svg"
+          alt="The Movie Database (TMDB)"
+        />
+        <span>
+          This product uses the TMDB API but is not endorsed or certified by TMDB.
+        </span>
+      </footer>
     </div>
   );
 }
