@@ -1,25 +1,43 @@
-# Países — Pesquisa (REST Countries)
-# Projeto base React + Vite
+# Pesquisa de Filmes
 
-Este repositório mantém a estrutura inicial de um projeto React com Vite. Os ficheiros de código foram esvaziados e mantidos, por isso ainda não há interface nem funcionalidades implementadas.
+Aplicação em React para pesquisar filmes, com um servidor Express que vai buscar os dados à TMDB.
 
-## Requisitos
+## API
 
-- Node.js
-- npm
+Usamos a API da TMDB (The Movie Database).
+Documentação: https://developer.themoviedb.org/docs
 
-## Instalação
+Endpoints da TMDB usados pelo servidor:
 
-Na raiz do projeto, instala as dependências:
+- GET /3/search/movie para pesquisar
+- GET /3/movie/{id} para ver um filme
 
-```sh
-npm ci
-```
+Mais detalhes em api/README.md. O contrato entre o cliente e o servidor está em api/contrato.md.
 
-## Comandos
+## Campos extraídos do JSON
 
-- `npm run dev` inicia o servidor de desenvolvimento Vite.
-- `npm run build` executa a build de produção.
-- `npm run lint` executa o ESLint.
+- title (texto)
+- overview (texto)
+- release_date (data)
+- vote_average (número)
+- popularity (número)
+- adult (booleano)
+- poster_path (imagem)
 
-Como os ficheiros de código estão vazios, será necessário adicionar a implementação antes de obter uma aplicação funcional.
+## Servidor
+
+Precisa de Node.js 18 ou mais recente e de uma chave da TMDB.
+
+    cd server
+    npm install
+
+Copiar server/.env.example para server/.env e pôr a chave em TMDB_API_KEY. Depois:
+
+    npm run dev
+
+O servidor fica em http://localhost:3001.
+
+Rotas:
+
+- GET /api/filmes/pesquisa?query=...&limite=...&sort=...&order=...
+- GET /api/filmes/:id
