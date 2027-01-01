@@ -194,6 +194,23 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.rodape-tmdb {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #334155;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+.rodape-tmdb img {
+  height: 22px;
+  width: auto;
+}
+
 @media (max-width: 600px) {
   .barra-pesquisa-linha {
     flex-direction: column;
