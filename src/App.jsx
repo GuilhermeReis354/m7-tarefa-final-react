@@ -63,7 +63,8 @@ export default function App() {
     setFiltros((f) => ({ ...f, [campo]: valor }));
   }
 
-  function handlePesquisaImediata(termo) {
+    function handlePesquisaImediata(termo) {
+    setQueryInput(termo);
     setQueryForcada(termo);
   }
 

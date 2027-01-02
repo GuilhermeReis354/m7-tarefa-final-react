@@ -20,7 +20,20 @@ export function gravarStorage(chave, valor) {
 }
 
 export function useEstadoPersistente(chave, padrao) {
-  const [valor, setValor] = useState(() => lerStorage(chave, padrao));
+  const [valor, setValor] = useState(() => {
+    const guardado = lerStorage(chave, padrao);
+    if (
+      guardado &&
+      typeof guardado === 'object' &&
+      !Array.isArray(guardado) &&
+      padrao &&
+      typeof padrao === 'object' &&
+      !Array.isArray(padrao)
+    ) {
+      return { ...padrao, ...guardado };
+    }
+    return guardado;
+  });
 
   useEffect(() => {
     gravarStorage(chave, valor);
